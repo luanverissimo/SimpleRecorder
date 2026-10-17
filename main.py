@@ -4,6 +4,8 @@ import re
 import soundfile as sf
 import threading
 import time
+import ctypes
+from ctypes import wintypes
 from pathlib import Path
 from datetime import datetime
 import numpy as np
@@ -207,12 +209,15 @@ class Window(QWidget):
         filter_layout.addWidget(self.label("2. Filtro de janela (opcional)", "heading"))
         filter_layout.addWidget(self.label("Captura por aplicativo exige o motor WASAPI por processo.", "muted"))
         self.filter_checkbox = QCheckBox("Ativar filtro de janela")
-        self.filter_checkbox.setEnabled(False)
-        self.filter_checkbox.setToolTip("Captura por aplicativo requer WASAPI Process Loopback, ainda não implementado.")
+        self.filter_checkbox.toggled.connect(self.toggle_window_mode)
+        self.filter_checkbox.setToolTip("Grava apenas o processo selecionado e seus processos filhos.")
         filter_layout.addWidget(self.filter_checkbox)
         self.window_combo = QComboBox()
-        self.window_combo.addItem("Captura por aplicativo ainda não implementada")
+        self.window_combo.addItem("Ative o filtro para escolher um aplicativo")
         self.window_combo.setEnabled(False)
+        self.window_refresh = QPushButton("Atualizar janelas")
+        self.window_refresh.clicked.connect(self.refresh_windows)
+        filter_layout.addWidget(self.window_refresh)
         filter_layout.addWidget(self.window_combo)
         top.addWidget(filter_card, 1)
         root.addLayout(top)
@@ -322,6 +327,49 @@ class Window(QWidget):
         root.addWidget(self.status)
         root.addStretch()
         self.set_idle()
+
+    def toggle_window_mode(self, enabled):
+        self.window_combo.setEnabled(enabled)
+        self.source.setEnabled(not enabled and bool(self.devices))
+        if enabled:
+            self.refresh_windows()
+
+    def refresh_windows(self):
+        self.window_combo.clear()
+        if sys.platform != "win32":
+            self.window_combo.addItem("Disponível apenas no Windows")
+            return
+        user32 = ctypes.windll.user32
+        entries = []
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def callback(hwnd, lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length < 2:
+                return True
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buffer, len(buffer))
+            title = buffer.value.strip()
+            if not title or title == "SimpleRecorder":
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value:
+                entries.append((title, int(pid.value)))
+            return True
+        user32.EnumWindows(callback_type(callback), 0)
+        seen = set()
+        for title, pid in sorted(entries, key=lambda entry: entry[0].lower()):
+            if pid not in seen:
+                seen.add(pid)
+                self.window_combo.addItem(f"{title} (PID {pid})", pid)
+        if not seen:
+            self.window_combo.addItem("Nenhuma janela disponível")
+
+    def native_capture_executable(self):
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        return base / "native" / "ProcessCapture.exe"
 
     def show_settings(self):
         QMessageBox.information(self, "Configurações", "Ajuste formato, frequência, profundidade e ganho na seção Qualidade e formato.")
