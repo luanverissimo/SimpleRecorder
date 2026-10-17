@@ -1,351 +1,378 @@
 import sys
+import os
+import re
 import wave
 import threading
 from pathlib import Path
 from datetime import datetime
 import numpy as np
 import soundcard as sc
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSettings
+from PySide6.QtCore import Qt, QProcess, QSettings, QTimer, QObject, Signal
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QComboBox, QLabel, QFileDialog, QMessageBox, QFrame, QLineEdit, QProgressBar)
+    QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy)
 
 RATE = 48000
 BLOCK = 2048
 
-class Recorder(QObject):
-    started = Signal()
-    finished = Signal(str)
-    failed = Signal(str)
-    def __init__(self):
-        super().__init__()
-        self.stop_flag = threading.Event()
-        self.pause_flag = threading.Event()
-        self.thread = None
+def worker_main(device_id, loopback, output_path):
+    stop = threading.Event()
+    pause = threading.Event()
+    def commands():
+        for line in sys.stdin:
+            command = line.strip()
+            if command == "STOP":
+                stop.set()
+                break
+            if command == "PAUSE":
+                pause.set()
+            if command == "RESUME":
+                pause.clear()
+        stop.set()
+    threading.Thread(target=commands, daemon=True).start()
+    try:
+        sources = sc.all_microphones(include_loopback=True)
+        device = next((s for s in sources if str(s.id) == device_id and bool(s.isloopback) == loopback), None)
+        if device is None:
+            raise RuntimeError("Dispositivo desconectado ou não encontrado. Atualize a lista de fontes.")
+        with wave.open(output_path, "wb") as wav:
+            wav.setnchannels(2)
+            wav.setsampwidth(2)
+            wav.setframerate(RATE)
+            with device.recorder(samplerate=RATE, channels=2, blocksize=BLOCK) as recorder:
+                print("READY", flush=True)
+                while not stop.is_set():
+                    samples = recorder.record(numframes=BLOCK)
+                    if pause.is_set():
+                        continue
+                    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
+                    wav.writeframes(pcm.tobytes())
+        print("DONE", flush=True)
+    except Exception as exc:
+        print("ERROR:" + str(exc).replace("\n", " "), flush=True)
+        sys.exit(1)
 
-    def start(self, device, path):
-        if self.thread and self.thread.is_alive():
-            return
-        self.stop_flag.clear()
-        self.pause_flag.clear()
-        self.thread = threading.Thread(target=self._capture, args=(device, path), daemon=True)
-        self.thread.start()
-
-    def _capture(self, device, path):
-        try:
-            with wave.open(str(path), "wb") as output:
-                output.setnchannels(2)
-                output.setsampwidth(2)
-                output.setframerate(RATE)
-                with device.recorder(samplerate=RATE, channels=2, blocksize=BLOCK) as source:
-                    self.started.emit()
-                    while not self.stop_flag.is_set():
-                        frames = source.record(numframes=BLOCK)
-                        if self.pause_flag.is_set():
-                            continue
-                        pcm = (np.clip(frames, -1.0, 1.0) * 32767).astype("<i2")
-                        output.writeframes(pcm.tobytes())
-            self.finished.emit(str(path))
-        except Exception as exc:
-            self.failed.emit(str(exc))
-
-class SourceLoader(QObject):
+class DeviceLoader(QObject):
     loaded = Signal(object)
     failed = Signal(str)
-    def load(self):
-        def task():
+    def run(self):
+        def job():
             try:
-                sources = list(sc.all_microphones(include_loopback=True))
-                self.loaded.emit(sources)
+                self.loaded.emit([(str(d.id), bool(d.isloopback), d.name) for d in sc.all_microphones(include_loopback=True)])
             except Exception as exc:
                 self.failed.emit(str(exc))
-        threading.Thread(target=task, daemon=True).start()
+        threading.Thread(target=job, daemon=True).start()
 
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SimpleRecorder — Gravador de áudio")
-        self.setMinimumSize(690, 530)
-        self.resize(760, 580)
+        self.setObjectName("window")
+        self.setWindowTitle("SimpleRecorder")
+        self.setMinimumSize(680, 620)
+        self.resize(790, 660)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
-        self.sources = []
-        self.recorder = Recorder()
-        self.recorder.started.connect(self.on_started)
-        self.recorder.finished.connect(self.on_finished)
-        self.recorder.failed.connect(self.on_failed)
-        self.loader = SourceLoader()
-        self.loader.loaded.connect(self.sources_loaded)
-        self.loader.failed.connect(self.sources_failed)
+        self.devices = []
+        self.process = None
         self.started_at = None
-        self.pause_started = None
-        self.pause_seconds = 0
-        self.current_path = None
-        self.build_ui()
+        self.pause_at = None
+        self.pause_total = 0
+        self.output_path = None
+        self.last_error = None
+        self.stopping = False
+        self.loader = DeviceLoader()
+        self.loader.loaded.connect(self.on_devices)
+        self.loader.failed.connect(self.on_device_error)
+        self.build()
         self.clock = QTimer(self)
-        self.clock.timeout.connect(self.update_clock)
-        self.refresh_sources()
+        self.clock.timeout.connect(self.tick)
+        self.refresh()
 
-    def build_ui(self):
+    def build(self):
         self.setStyleSheet("""
-            QWidget { background:#10131b; color:#e8edf8; font-family:'Segoe UI'; font-size:13px; }
-            QFrame#panel { background:#1b2130; border:1px solid #303a50; border-radius:18px; }
-            QLabel#brand { font-size:27px; font-weight:800; color:#ffffff; }
-            QLabel#sub { color:#8e9cb5; font-size:12px; }
-            QLabel#section { font-size:13px; font-weight:700; color:#dbe4f5; }
-            QLabel#clock { font-size:49px; font-weight:700; color:#ffffff; }
-            QLabel#status { color:#aab8d1; }
-            QComboBox, QLineEdit { background:#121826; border:1px solid #3b4862;
-                border-radius:10px; padding:11px 12px; min-height:22px; color:#f5f7fc; }
-            QComboBox::drop-down { border:0; width:28px; }
-            QComboBox QAbstractItemView { background:#202a3d; color:white; selection-background-color:#3e5a8a; }
-            QPushButton { background:#303b51; color:#edf2ff; border:1px solid #45536b;
-                border-radius:10px; padding:12px 18px; font-weight:600; }
-            QPushButton:hover { background:#40516e; }
-            QPushButton:disabled { background:#222a38; color:#68748a; border-color:#30394a; }
-            QPushButton#record { background:#ee4766; border:0; color:white; font-size:15px; }
-            QPushButton#record:hover { background:#ff607d; }
-            QPushButton#stop { background:#334158; }
-            QProgressBar { background:#111725; border:0; border-radius:4px; max-height:7px; }
-            QProgressBar::chunk { background:#ed4d6b; border-radius:4px; }
+        QWidget#window { background-color:#0d111a; color:#e9eef9; font:13px 'Segoe UI'; }
+        QFrame#card { background-color:#192233; border:1px solid #2c3950; border-radius:16px; }
+        QLabel { color:#e9eef9; background:transparent; border:none; }
+        QLabel#brand { font-size:27px; font-weight:700; }
+        QLabel#muted { color:#9baac4; font-size:12px; }
+        QLabel#heading { color:#9aadd0; font-size:11px; font-weight:700; }
+        QLabel#timer { font-size:44px; font-weight:700; }
+        QLineEdit, QComboBox { background-color:#0f1726; color:#f1f5ff;
+            border:1px solid #3b4b67; border-radius:8px; padding:9px 12px; min-height:26px; }
+        QComboBox::drop-down { border:none; width:26px; }
+        QComboBox QAbstractItemView { background:#192233; color:white; selection-background-color:#40577a; }
+        QPushButton { background-color:#29374d; color:#f0f4fc; border:1px solid #3b4d68;
+            border-radius:9px; padding:11px 15px; font-weight:600; min-height:23px; }
+        QPushButton:hover { background-color:#394e6c; }
+        QPushButton:disabled { background-color:#1d2838; color:#71809a; border-color:#2b3547; }
+        QPushButton#record { background-color:#e84868; border-color:#e84868; color:white; }
+        QPushButton#record:hover { background-color:#fa5c7b; }
         """)
         root = QVBoxLayout(self)
-        root.setContentsMargins(27, 24, 27, 24)
-        root.setSpacing(19)
-        header = QHBoxLayout()
+        root.setContentsMargins(28, 26, 28, 26)
+        root.setSpacing(17)
+        title = QHBoxLayout()
         brand = QVBoxLayout()
-        logo = QLabel("●  SimpleRecorder")
-        logo.setObjectName("brand")
-        brand.addWidget(logo)
-        sub = QLabel("GRAVAÇÃO DE ÁUDIO  /  WINDOWS")
-        sub.setObjectName("sub")
-        brand.addWidget(sub)
-        header.addLayout(brand)
-        header.addStretch()
-        chip = QLabel("WAV  •  48 kHz  •  16-bit")
-        chip.setStyleSheet("color:#92a9ce;background:#222e43;border-radius:10px;padding:10px;")
-        header.addWidget(chip)
-        root.addLayout(header)
+        brand.setSpacing(5)
+        brand.addWidget(self.label("●  SimpleRecorder", "brand"))
+        brand.addWidget(self.label("GRAVADOR DE ÁUDIO PARA WINDOWS", "muted"))
+        title.addLayout(brand)
+        title.addStretch()
+        title.addWidget(self.label("WAV  ·  48 kHz  ·  16-bit", "muted"))
+        root.addLayout(title)
 
-        panel = QFrame()
-        panel.setObjectName("panel")
-        body = QVBoxLayout(panel)
-        body.setContentsMargins(21, 21, 21, 21)
-        body.setSpacing(12)
-        body.addWidget(self.section("01   FONTE DE ÁUDIO"))
-        row = QHBoxLayout()
-        self.device_combo = QComboBox()
-        self.device_combo.setSizePolicy(self.device_combo.sizePolicy().horizontalPolicy(), self.device_combo.sizePolicy().verticalPolicy())
-        row.addWidget(self.device_combo, 1)
-        self.refresh_btn = QPushButton("↻  Atualizar")
-        self.refresh_btn.clicked.connect(self.refresh_sources)
-        row.addWidget(self.refresh_btn)
-        body.addLayout(row)
-        hint = QLabel("Áudio do sistema = som reproduzido na saída selecionada. Entrada = microfone ou interface.")
-        hint.setObjectName("sub")
-        hint.setWordWrap(True)
-        body.addWidget(hint)
-        root.addWidget(panel)
+        card1, content1 = self.card()
+        content1.addWidget(self.label("01  /  FONTE DE ÁUDIO", "heading"))
+        source_row = QHBoxLayout()
+        self.source = QComboBox()
+        self.source.setMinimumWidth(320)
+        source_row.addWidget(self.source, 1)
+        self.refresh_button = QPushButton("Atualizar")
+        self.refresh_button.clicked.connect(self.refresh)
+        source_row.addWidget(self.refresh_button)
+        content1.addLayout(source_row)
+        info = self.label("Sistema: áudio reproduzido na saída selecionada. Entrada: microfone ou interface.", "muted")
+        info.setWordWrap(True)
+        content1.addWidget(info)
+        root.addWidget(card1)
 
-        panel2 = QFrame()
-        panel2.setObjectName("panel")
-        save = QVBoxLayout(panel2)
-        save.setContentsMargins(21, 21, 21, 21)
-        save.setSpacing(12)
-        save.addWidget(self.section("02   PASTA DE DESTINO"))
-        folder_row = QHBoxLayout()
-        default_folder = str(Path.home() / "Music")
-        if not Path(default_folder).exists():
-            default_folder = str(Path.home())
-        self.folder = QLineEdit(str(self.settings.value("folder", default_folder)))
-        self.folder.setPlaceholderText("Selecione uma pasta para salvar gravações")
-        self.folder.editingFinished.connect(self.save_folder)
-        folder_row.addWidget(self.folder, 1)
-        browse = QPushButton("📁  Procurar")
-        browse.clicked.connect(self.browse_folder)
-        folder_row.addWidget(browse)
-        save.addLayout(folder_row)
-        save.addWidget(self.section("NOME DO ARQUIVO"))
+        card2, content2 = self.card()
+        content2.addWidget(self.label("02  /  DESTINO DAS GRAVAÇÕES", "heading"))
+        pathrow = QHBoxLayout()
+        initial = str(Path.home() / "Music")
+        if not Path(initial).is_dir():
+            initial = str(Path.home())
+        self.folder = QLineEdit(str(self.settings.value("folder", initial)))
+        self.folder.setMinimumWidth(260)
+        self.folder.editingFinished.connect(self.persist_folder)
+        pathrow.addWidget(self.folder, 1)
+        browse = QPushButton("Escolher pasta")
+        browse.clicked.connect(self.choose_folder)
+        pathrow.addWidget(browse)
+        content2.addLayout(pathrow)
+        content2.addWidget(self.label("NOME BASE DO ARQUIVO", "heading"))
         self.filename = QLineEdit("Gravacao")
-        self.filename.setPlaceholderText("Nome do arquivo")
-        save.addWidget(self.filename)
-        hint2 = QLabel("O horário é acrescentado automaticamente para evitar sobrescrever gravações.")
-        hint2.setObjectName("sub")
-        save.addWidget(hint2)
-        root.addWidget(panel2)
+        content2.addWidget(self.filename)
+        content2.addWidget(self.label("Data e horário serão acrescentados automaticamente ao nome.", "muted"))
+        root.addWidget(card2)
 
-        bottom = QFrame()
-        bottom.setObjectName("panel")
-        control = QVBoxLayout(bottom)
-        control.setContentsMargins(21, 15, 21, 21)
-        time_row = QHBoxLayout()
-        self.time_label = QLabel("00:00:00")
-        self.time_label.setObjectName("clock")
-        time_row.addWidget(self.time_label)
-        time_row.addStretch()
-        self.status = QLabel("●  Pronto para gravar")
-        self.status.setObjectName("status")
-        time_row.addWidget(self.status)
-        control.addLayout(time_row)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        control.addWidget(self.progress)
-        buttons = QHBoxLayout()
-        self.record_btn = QPushButton("●  Iniciar gravação")
-        self.record_btn.setObjectName("record")
-        self.record_btn.clicked.connect(self.record)
-        buttons.addWidget(self.record_btn, 2)
-        self.pause_btn = QPushButton("Ⅱ  Pausar")
-        self.pause_btn.clicked.connect(self.pause)
-        buttons.addWidget(self.pause_btn, 1)
-        self.stop_btn = QPushButton("■  Finalizar")
-        self.stop_btn.setObjectName("stop")
-        self.stop_btn.clicked.connect(self.stop)
-        buttons.addWidget(self.stop_btn, 1)
-        control.addLayout(buttons)
-        root.addWidget(bottom)
+        card3, content3 = self.card()
+        content3.addWidget(self.label("03  /  CONTROLE DA GRAVAÇÃO", "heading"))
+        state_row = QHBoxLayout()
+        self.timer_label = self.label("00:00:00", "timer")
+        state_row.addWidget(self.timer_label)
+        state_row.addStretch()
+        self.status = self.label("Pronto para gravar", "muted")
+        state_row.addWidget(self.status)
+        content3.addLayout(state_row)
+        actions = QHBoxLayout()
+        self.record_button = QPushButton("●  Gravar")
+        self.record_button.setObjectName("record")
+        self.record_button.clicked.connect(self.record)
+        actions.addWidget(self.record_button, 2)
+        self.pause_button = QPushButton("Pausar")
+        self.pause_button.clicked.connect(self.toggle_pause)
+        actions.addWidget(self.pause_button, 1)
+        self.stop_button = QPushButton("Finalizar")
+        self.stop_button.clicked.connect(self.stop)
+        actions.addWidget(self.stop_button, 1)
+        content3.addLayout(actions)
+        root.addWidget(card3)
         root.addStretch()
-        self.reset_buttons()
+        self.set_idle()
 
-    def section(self, value):
-        label = QLabel(value)
-        label.setObjectName("section")
-        return label
+    def card(self):
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(20, 19, 20, 19)
+        layout.setSpacing(13)
+        return card, layout
 
-    def save_folder(self):
+    def label(self, text, name):
+        widget = QLabel(text)
+        widget.setObjectName(name)
+        return widget
+
+    def persist_folder(self):
         self.settings.setValue("folder", self.folder.text().strip())
 
-    def browse_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Selecionar pasta para gravações",
-            self.folder.text() if Path(self.folder.text()).is_dir() else str(Path.home()))
-        if folder:
-            self.folder.setText(folder)
-            self.save_folder()
+    def choose_folder(self):
+        start = self.folder.text() if Path(self.folder.text()).is_dir() else str(Path.home())
+        selected = QFileDialog.getExistingDirectory(self, "Escolher pasta", start)
+        if selected:
+            self.folder.setText(selected)
+            self.persist_folder()
 
-    def refresh_sources(self):
-        self.refresh_btn.setEnabled(False)
-        self.device_combo.setEnabled(False)
-        self.device_combo.clear()
-        self.device_combo.addItem("Buscando dispositivos de áudio...")
-        self.loader.load()
+    def refresh(self):
+        if self.process and self.process.state() != QProcess.NotRunning:
+            return
+        self.source.clear()
+        self.source.addItem("Procurando fontes...")
+        self.source.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.record_button.setEnabled(False)
+        self.loader.run()
 
-    def sources_loaded(self, sources):
-        self.sources = sources
-        self.device_combo.clear()
-        for source in sources:
-            kind = "🔊  Áudio do sistema" if source.isloopback else "🎙  Entrada de áudio"
-            self.device_combo.addItem(f"{kind}  —  {source.name}")
-        if not sources:
-            self.device_combo.addItem("Nenhuma fonte encontrada")
-        self.refresh_btn.setEnabled(True)
-        self.device_combo.setEnabled(bool(sources))
-        self.record_btn.setEnabled(bool(sources))
+    def on_devices(self, devices):
+        self.devices = devices
+        self.source.clear()
+        for device_id, loopback, name in devices:
+            self.source.addItem(("Áudio do sistema  —  " if loopback else "Microfone / Entrada  —  ") + name)
+        if not devices:
+            self.source.addItem("Nenhuma fonte de áudio disponível")
+        self.source.setEnabled(bool(devices))
+        self.refresh_button.setEnabled(True)
+        self.record_button.setEnabled(bool(devices))
 
-    def sources_failed(self, message):
-        self.device_combo.clear()
-        self.device_combo.addItem("Não foi possível consultar os dispositivos")
-        self.refresh_btn.setEnabled(True)
-        self.record_btn.setEnabled(False)
-        self.status.setText("Erro ao consultar dispositivos")
-        QMessageBox.warning(self, "Fontes de áudio", message)
+    def on_device_error(self, error):
+        self.devices = []
+        self.source.clear()
+        self.source.addItem("Erro ao carregar fontes")
+        self.refresh_button.setEnabled(True)
+        self.status.setText("Falha na detecção de áudio")
+        QMessageBox.warning(self, "Fontes de áudio", error)
+
+    def set_idle(self):
+        self.record_button.setEnabled(bool(self.devices))
+        self.pause_button.setEnabled(False)
+        self.stop_button.setEnabled(False)
+        self.pause_button.setText("Pausar")
+        self.source.setEnabled(bool(self.devices))
+        self.refresh_button.setEnabled(True)
+        self.folder.setEnabled(True)
+        self.filename.setEnabled(True)
 
     def record(self):
-        index = self.device_combo.currentIndex()
-        if index < 0 or index >= len(self.sources):
-            QMessageBox.warning(self, "Fonte", "Selecione uma fonte de áudio.")
+        index = self.source.currentIndex()
+        if index < 0 or index >= len(self.devices):
             return
-        folder = Path(self.folder.text().strip()).expanduser()
-        if not folder.is_dir():
-            QMessageBox.warning(self, "Pasta inválida", "Selecione uma pasta existente para salvar o áudio.")
+        directory = Path(self.folder.text().strip()).expanduser()
+        if not directory.is_dir():
+            QMessageBox.warning(self, "Pasta inválida", "Escolha uma pasta existente para salvar os arquivos.")
             return
-        import re
-        base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", self.filename.text().strip()).strip(" .")
-        if not base:
-            base = "Gravacao"
-        path = folder / f"{base}_{datetime.now():%Y-%m-%d_%H-%M-%S}.wav"
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", self.filename.text().strip()).strip(" .") or "Gravacao"
+        path = directory / f"{name}_{datetime.now():%Y-%m-%d_%H-%M-%S}.wav"
         if path.exists():
-            QMessageBox.warning(self, "Arquivo existente", "Já existe um arquivo com esse nome. Aguarde um segundo e tente novamente.")
+            QMessageBox.warning(self, "Arquivo existente", "Já existe um arquivo com esse nome.")
             return
-        self.save_folder()
-        self.current_path = path
-        self.record_btn.setEnabled(False)
-        self.pause_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
-        self.device_combo.setEnabled(False)
-        self.refresh_btn.setEnabled(False)
-        self.status.setText("◌  Conectando à fonte...")
-        self.recorder.start(self.sources[index], path)
+        self.persist_folder()
+        self.output_path = str(path)
+        self.last_error = None
+        self.stopping = False
+        self.timer_label.setText("00:00:00")
+        self.started_at = None
+        self.pause_at = None
+        self.pause_total = 0
+        self.record_button.setEnabled(False)
+        self.pause_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.source.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.folder.setEnabled(False)
+        self.filename.setEnabled(False)
+        self.status.setText("Conectando ao dispositivo...")
+        device_id, loopback, _ = self.devices[index]
+        self.process = QProcess(self)
+        self.process.setProcessChannelMode(QProcess.SeparateChannels)
+        self.process.readyReadStandardOutput.connect(self.read_output)
+        self.process.readyReadStandardError.connect(self.read_error)
+        self.process.finished.connect(self.process_finished)
+        if getattr(sys, "frozen", False):
+            executable = sys.executable
+            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path]
+        else:
+            executable = sys.executable
+            arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path]
+        self.process.start(executable, arguments)
+        QTimer.singleShot(10000, self.check_start_timeout)
 
-    def on_started(self):
-        self.started_at = datetime.now()
-        self.pause_started = None
-        self.pause_seconds = 0
-        self.pause_btn.setEnabled(True)
-        self.status.setText("●  Gravando")
-        self.clock.start(250)
+    def read_output(self):
+        if not self.process:
+            return
+        data = bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")
+        for line in data.splitlines():
+            if line == "READY":
+                self.started_at = datetime.now()
+                self.status.setText("●  Gravando")
+                self.pause_button.setEnabled(True)
+                self.clock.start(250)
+            elif line.startswith("ERROR:"):
+                self.last_error = line[6:]
+            elif line == "DONE":
+                self.status.setText("Finalizando arquivo...")
 
-    def update_clock(self):
+    def read_error(self):
+        if self.process:
+            self.process.readAllStandardError()
+
+    def check_start_timeout(self):
+        if self.process and self.process.state() != QProcess.NotRunning and not self.started_at and not self.stopping:
+            self.last_error = "A fonte de áudio não respondeu em 10 segundos. Tente outra fonte ou verifique o driver."
+            self.process.kill()
+
+    def tick(self):
         if not self.started_at:
             return
-        now = self.pause_started or datetime.now()
-        seconds = max(0, int((now - self.started_at).total_seconds() - self.pause_seconds))
-        self.time_label.setText(f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}")
-        self.progress.setValue((seconds * 2) % 101)
+        now = self.pause_at or datetime.now()
+        seconds = max(0, int((now - self.started_at).total_seconds() - self.pause_total))
+        self.timer_label.setText(f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}")
 
-    def pause(self):
-        if self.pause_started:
-            self.pause_seconds += (datetime.now() - self.pause_started).total_seconds()
-            self.pause_started = None
-            self.recorder.pause_flag.clear()
-            self.pause_btn.setText("Ⅱ  Pausar")
+    def toggle_pause(self):
+        if not self.process or self.process.state() == QProcess.NotRunning:
+            return
+        if self.pause_at:
+            self.pause_total += (datetime.now() - self.pause_at).total_seconds()
+            self.pause_at = None
+            self.process.write(b"RESUME\n")
+            self.pause_button.setText("Pausar")
             self.status.setText("●  Gravando")
         else:
-            self.pause_started = datetime.now()
-            self.recorder.pause_flag.set()
-            self.pause_btn.setText("▶  Continuar")
-            self.status.setText("Ⅱ  Pausado")
-        self.update_clock()
+            self.pause_at = datetime.now()
+            self.process.write(b"PAUSE\n")
+            self.pause_button.setText("Continuar")
+            self.status.setText("Pausado")
+        self.tick()
 
     def stop(self):
-        self.recorder.stop_flag.set()
-        self.stop_btn.setEnabled(False)
-        self.pause_btn.setEnabled(False)
-        self.status.setText("◌  Finalizando arquivo...")
+        if not self.process:
+            return
+        self.stopping = True
+        self.stop_button.setEnabled(False)
+        self.pause_button.setEnabled(False)
+        self.status.setText("Finalizando arquivo...")
+        self.process.write(b"STOP\n")
+        QTimer.singleShot(5000, self.force_stop_if_needed)
 
-    def reset_buttons(self):
-        self.clock.stop() if hasattr(self, "clock") else None
-        self.record_btn.setEnabled(bool(self.sources))
-        self.pause_btn.setEnabled(False)
-        self.stop_btn.setEnabled(False)
-        self.pause_btn.setText("Ⅱ  Pausar")
-        self.device_combo.setEnabled(bool(self.sources))
-        self.refresh_btn.setEnabled(True)
-        self.started_at = None
+    def force_stop_if_needed(self):
+        if self.process and self.process.state() != QProcess.NotRunning:
+            self.last_error = "O driver não encerrou a captura no prazo. O arquivo pode estar incompleto."
+            self.process.kill()
 
-    def on_finished(self, path):
-        self.reset_buttons()
-        self.progress.setValue(100)
-        self.status.setText("✓  Arquivo salvo")
-        QMessageBox.information(self, "Gravação salva", f"Áudio salvo com sucesso:\n{path}")
-
-    def on_failed(self, message):
-        self.reset_buttons()
-        self.status.setText("✕  Erro na captura")
-        QMessageBox.critical(self, "Falha na gravação", message)
+    def process_finished(self, code, status):
+        self.clock.stop()
+        self.set_idle()
+        if self.last_error or code != 0:
+            self.status.setText("Erro de captura")
+            QMessageBox.warning(self, "Falha na gravação",
+                self.last_error or "O processo de captura foi encerrado inesperadamente.")
+        else:
+            self.status.setText("✓  Arquivo salvo")
+            QMessageBox.information(self, "Gravação salva", "Arquivo salvo em:\n" + self.output_path)
+        self.process.deleteLater()
+        self.process = None
 
     def closeEvent(self, event):
-        if self.recorder.thread and self.recorder.thread.is_alive():
-            self.recorder.stop_flag.set()
-            self.recorder.thread.join(timeout=3)
-            if self.recorder.thread.is_alive():
-                event.ignore()
-                QMessageBox.information(self, "Finalizando", "Aguarde o arquivo de áudio ser finalizado.")
-                return
-        self.save_folder()
+        if self.process and self.process.state() != QProcess.NotRunning:
+            self.process.kill()
+            self.process.waitForFinished(2000)
+        self.persist_folder()
         event.accept()
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    app.setApplicationName("SimpleRecorder")
-    window = Window()
-    window.show()
-    sys.exit(app.exec())
+    if len(sys.argv) >= 5 and sys.argv[1] == "--capture":
+        worker_main(sys.argv[2], sys.argv[3] == "1", sys.argv[4])
+    else:
+        app = QApplication(sys.argv)
+        app.setApplicationName("SimpleRecorder")
+        window = Window()
+        window.show()
+        sys.exit(app.exec())
