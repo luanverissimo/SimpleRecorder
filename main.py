@@ -9,6 +9,7 @@ from datetime import datetime
 import numpy as np
 import soundcard as sc
 from PySide6.QtCore import Qt, QProcess, QSettings, QTimer, QObject, Signal
+from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy)
 
@@ -23,6 +24,8 @@ def worker_main(device_id, loopback, output_path, status_path, sample_rate, bits
     stop = threading.Event()
     pause = threading.Event()
     command_path = output_path + ".cmd.tmp"
+    level_path = output_path + ".level.tmp"
+    last_level = 0.0
     def commands():
         offset = 0
         while not stop.is_set():
@@ -61,10 +64,37 @@ def worker_main(device_id, loopback, output_path, status_path, sample_rate, bits
                     if bits != 32:
                         amplified = np.clip(amplified, -1.0, 1.0)
                     wav.write(amplified)
+                    now = time.monotonic()
+                    if now - last_level > 0.12:
+                        with open(level_path, 'w', encoding='ascii') as meter_file:
+                            meter_file.write(str(float(np.max(np.abs(samples)))))
+                        last_level = now
         report("DONE")
     except Exception as exc:
         report("ERROR:" + str(exc).replace("\n", " "))
         sys.exit(1)
+
+class LevelMeter(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.levels = [0.0] * 48
+        self.setMinimumHeight(65)
+    def push(self, value):
+        self.levels = self.levels[1:] + [max(0.0, min(1.0, value))]
+        self.update()
+    def reset(self):
+        self.levels = [0.0] * 48
+        self.update()
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setPen(Qt.NoPen)
+        width = self.width() / len(self.levels)
+        for i, level in enumerate(self.levels):
+            if level > 0.002:
+                p.setBrush(QColor("#f44f76") if level > 0.8 else QColor("#649bff"))
+                height = max(2, int(level * (self.height() - 8)))
+                p.drawRoundedRect(int(i*width), (self.height()-height)//2, max(2, int(width-3)), height, 2, 2)
+        p.end()
 
 class DeviceLoader(QObject):
     loaded = Signal(object)
@@ -198,6 +228,8 @@ class Window(QWidget):
 
         card3, content3 = self.card()
         content3.addWidget(self.label("04  /  CONTROLE DA GRAVAÇÃO", "heading"))
+        self.meter = LevelMeter()
+        content3.addWidget(self.meter)
         self.audio_level = QLabel("Sem sinal de áudio")
         self.audio_level.setObjectName("muted")
         self.audio_level.setMinimumHeight(36)
@@ -310,6 +342,8 @@ class Window(QWidget):
         self.persist_folder()
         self.output_path = str(path)
         self.status_path = str(path) + ".status.tmp"
+        self.level_path = str(path) + ".level.tmp"
+        self.meter.reset()
         self.command_path = str(path) + ".cmd.tmp"
         Path(self.command_path).write_text("", encoding="utf-8")
         self.status_offset = 0
@@ -335,6 +369,7 @@ class Window(QWidget):
         self.process.setProcessChannelMode(QProcess.SeparateChannels)
         self.poller = QTimer(self)
         self.poller.timeout.connect(self.poll_status)
+        self.poller.timeout.connect(self.poll_level)
         self.poller.start(150)
         self.process.readyReadStandardError.connect(self.read_error)
         self.process.finished.connect(self.process_finished)
@@ -365,6 +400,18 @@ class Window(QWidget):
                 self.last_error = line[6:]
             elif line == "DONE":
                 self.status.setText("Finalizando arquivo...")
+
+    def poll_level(self):
+        if not self.started_at or self.pause_at:
+            self.meter.push(0.0)
+            self.audio_level.setText("Sem sinal de áudio")
+            return
+        try:
+            level = float(Path(self.level_path).read_text(encoding="ascii"))
+        except (ValueError, OSError):
+            level = 0.0
+        self.meter.push(level)
+        self.audio_level.setText("Sinal detectado" if level > 0.002 else "Sem sinal de áudio")
 
     def read_error(self):
         if self.process:
@@ -423,9 +470,12 @@ class Window(QWidget):
         try:
             Path(self.status_path).unlink(missing_ok=True)
             Path(self.command_path).unlink(missing_ok=True)
+            Path(self.level_path).unlink(missing_ok=True)
         except OSError:
             pass
         self.clock.stop()
+        self.meter.reset()
+        self.audio_level.setText("Sem sinal de áudio")
         self.set_idle()
         if self.last_error or code != 0:
             self.status.setText("Erro de captura")
