@@ -11,7 +11,7 @@ import soundcard as sc
 from PySide6.QtCore import Qt, QProcess, QSettings, QTimer, QObject, Signal
 from PySide6.QtGui import QPainter, QColor, QIcon
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy)
+    QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy, QCheckBox)
 
 RATE = 48000
 BLOCK = 2048
