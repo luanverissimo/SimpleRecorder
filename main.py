@@ -11,7 +11,7 @@ import soundcard as sc
 from PySide6.QtCore import Qt, QProcess, QSettings, QTimer, QObject, Signal
 from PySide6.QtGui import QPainter, QColor, QIcon
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy, QCheckBox)
+    QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy, QCheckBox, QScrollArea)
 
 RATE = 48000
 BLOCK = 2048
@@ -115,8 +115,8 @@ class Window(QWidget):
         icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "SimpleRecorder.png"
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.setMinimumSize(1120, 760)
-        self.resize(1440, 900)
+        self.setMinimumSize(1050, 700)
+        self.resize(1440, 980)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
         self.devices = []
         self.process = None
@@ -148,11 +148,11 @@ class Window(QWidget):
         QLabel#field { color:#c5d5ee; font-size:12px; }
         QLabel#timer { font-size:48px; font-weight:800; }
         QLineEdit, QComboBox { background:#0b1728; color:#f5f8ff; border:1px solid #45617f;
-          border-radius:9px; padding:7px 12px; min-height:31px; }
+          border-radius:9px; padding:5px 12px; min-height:40px; }
         QComboBox::drop-down { border:0; width:26px; }
         QComboBox QAbstractItemView { background:#17273b; color:#fff; selection-background-color:#365b89; }
         QPushButton { background:#1b2c44; color:#f3f7ff; border:1px solid #38506e;
-          border-radius:10px; padding:10px 14px; min-height:29px; font-weight:600; }
+          border-radius:10px; padding:7px 14px; min-height:37px; font-weight:600; }
         QPushButton:hover { background:#2c4667; }
         QPushButton:disabled { background:#142236; color:#687d99; border-color:#243951; }
         QPushButton#record { background:#f12d5b; border:1px solid #f12d5b; color:#fff; font-size:15px; }
@@ -160,9 +160,18 @@ class Window(QWidget):
         QCheckBox { color:#bed0e9; spacing:9px; }
         QCheckBox::indicator { width:18px; height:18px; }
         """)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 22, 24, 20)
-        root.setSpacing(12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        canvas = QWidget()
+        canvas.setObjectName("window")
+        root = QVBoxLayout(canvas)
+        root.setContentsMargins(24, 22, 24, 22)
+        root.setSpacing(16)
+        scroll.setWidget(canvas)
+        outer.addWidget(scroll)
 
         header = QHBoxLayout()
         header.setSpacing(16)
@@ -207,6 +216,8 @@ class Window(QWidget):
         filter_layout.addWidget(self.window_combo)
         top.addWidget(filter_card, 1)
         root.addLayout(top)
+        source_card.setMinimumHeight(210)
+        filter_card.setMinimumHeight(210)
 
         destinations = QHBoxLayout()
         destinations.setSpacing(12)
@@ -233,6 +244,8 @@ class Window(QWidget):
         filename_layout.addWidget(self.filename)
         destinations.addWidget(filename_card, 2)
         root.addLayout(destinations)
+        folder_card.setMinimumHeight(170)
+        filename_card.setMinimumHeight(170)
 
         quality_card, quality = self.card()
         quality.addWidget(self.label("4. Qualidade e formato", "heading"))
@@ -263,9 +276,12 @@ class Window(QWidget):
                     combo.addItem(item, value)
                 combo.setCurrentIndex(default)
                 setattr(self, attr, combo)
+            combo.setMinimumHeight(50)
+            combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             column.addWidget(combo)
             quality_row.addLayout(column, 1)
         quality.addLayout(quality_row)
+        quality_card.setMinimumHeight(195)
         root.addWidget(quality_card)
 
         meter_card, meter_layout = self.card()
@@ -283,6 +299,7 @@ class Window(QWidget):
         meter_layout.addWidget(self.meter)
         self.audio_level = self.label("Sem sinal de áudio", "muted")
         meter_layout.addWidget(self.audio_level)
+        meter_card.setMinimumHeight(230)
         root.addWidget(meter_card)
 
         controls = QHBoxLayout()
@@ -321,8 +338,8 @@ class Window(QWidget):
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 17, 18, 17)
-        layout.setSpacing(10)
+        layout.setContentsMargins(18, 20, 18, 22)
+        layout.setSpacing(13)
         return card, layout
 
     def label(self, text, name):
