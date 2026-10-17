@@ -416,6 +416,9 @@ class Window(QWidget):
         self.source.clear()
         self.source.addItem("Procurando fontes...")
         self.source.setEnabled(False)
+        self.filter_checkbox.setEnabled(False)
+        self.window_combo.setEnabled(False)
+        self.window_refresh.setEnabled(False)
         self.refresh_button.setEnabled(False)
         self.record_button.setEnabled(False)
         self.loader.run()
@@ -440,12 +443,15 @@ class Window(QWidget):
         QMessageBox.warning(self, "Fontes de áudio", error)
 
     def set_idle(self):
-        self.record_button.setEnabled(bool(self.devices))
+        self.record_button.setEnabled(bool(self.devices) or self.filter_checkbox.isChecked())
         self.pause_button.setEnabled(False)
         self.stop_button.setEnabled(False)
         self.pause_button.setText("Pausar")
-        self.source.setEnabled(bool(self.devices))
+        self.source.setEnabled(bool(self.devices) and not self.filter_checkbox.isChecked())
         self.refresh_button.setEnabled(True)
+        self.filter_checkbox.setEnabled(True)
+        self.window_combo.setEnabled(self.filter_checkbox.isChecked())
+        self.window_refresh.setEnabled(True)
         self.folder.setEnabled(True)
         self.filename.setEnabled(True)
         for combo in (self.rate_combo, self.bits_combo, self.gain_combo, self.format_combo, self.channels_combo):
@@ -453,7 +459,17 @@ class Window(QWidget):
 
     def record(self):
         index = self.source.currentIndex()
-        if index < 0 or index >= len(self.devices):
+        isolated = self.filter_checkbox.isChecked()
+        if isolated:
+            pid = self.window_combo.currentData()
+            if not isinstance(pid, int) or pid <= 0:
+                QMessageBox.warning(self, "Aplicativo", "Selecione uma janela válida.")
+                return
+            helper = self.native_capture_executable()
+            if not helper.is_file():
+                QMessageBox.warning(self, "Motor indisponível", "O gravador de processos não foi incluído na compilação.")
+                return
+        elif index < 0 or index >= len(self.devices):
             return
         directory = Path(self.folder.text().strip()).expanduser()
         if not directory.is_dir():
@@ -489,7 +505,6 @@ class Window(QWidget):
         for combo in (self.rate_combo, self.bits_combo, self.gain_combo):
             combo.setEnabled(False)
         self.status.setText("Conectando ao dispositivo...")
-        device_id, loopback, _ = self.devices[index]
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.SeparateChannels)
         self.poller = QTimer(self)
@@ -498,12 +513,19 @@ class Window(QWidget):
         self.poller.start(150)
         self.process.readyReadStandardError.connect(self.read_error)
         self.process.finished.connect(self.process_finished)
-        if getattr(sys, "frozen", False):
-            executable = sys.executable
-            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path, str(self.rate_combo.currentData()), str(self.bits_combo.currentData()), str(self.gain_combo.currentData())]
+        if isolated:
+            executable = str(helper)
+            arguments = [str(pid), self.output_path, self.status_path, self.command_path,
+                         str(self.rate_combo.currentData()), str(self.bits_combo.currentData()),
+                         str(self.gain_combo.currentData()), self.level_path]
         else:
+            device_id, loopback, _ = self.devices[index]
             executable = sys.executable
-            arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path, str(self.rate_combo.currentData()), str(self.bits_combo.currentData()), str(self.gain_combo.currentData())]
+            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path,
+                         self.status_path, str(self.rate_combo.currentData()),
+                         str(self.bits_combo.currentData()), str(self.gain_combo.currentData())]
+            if not getattr(sys, "frozen", False):
+                arguments.insert(0, str(Path(__file__).resolve()))
         self.process.start(executable, arguments)
         QTimer.singleShot(10000, self.check_start_timeout)
 
