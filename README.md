@@ -1,22 +1,27 @@
 # SimpleRecorder
 
-Gravador portátil de áudio para Windows 10/11 x64.
+Gravador de áudio portátil para Windows 10/11 x64.
 
-- Seleção de microfones, interfaces de entrada e áudio do sistema (WASAPI loopback).
-- WAV PCM 16-bit estéreo a 48 kHz.
-- Pausar, continuar e parar; interface em português.
+## Recursos
 
-## Executável
+- Interface escura redesenhada, com relógio de gravação e estados visíveis.
+- Seleção de microfones, interfaces e áudio do sistema via WASAPI loopback.
+- Pasta de destino escolhida pelo usuário e lembrada entre execuções.
+- Nome base editável, com data e horário automáticos para evitar sobrescrita.
+- Iniciar, pausar, continuar e finalizar gravações WAV estéreo PCM 16-bit a 48 kHz.
+- Inicialização de fontes e captura em threads de trabalho para não bloquear a interface.
 
-Abra **Actions → Build Windows EXE → execução mais recente → Artifacts → SimpleRecorder-Windows-x64** e extraia o arquivo ZIP. Ele contém `SimpleRecorder.exe`, sem necessidade de instalar Python.
+## Baixar o executável
 
-O loopback captura o áudio misturado do dispositivo de saída escolhido, não um programa isolado. Drivers e conteúdo DRM podem limitar a captura.
+Abra **Actions → Build Windows EXE → execução mais recente concluída com sucesso → Artifacts → SimpleRecorder-Windows-x64**. Extraia o ZIP e execute `SimpleRecorder.exe`.
 
-## Compilação local
+O programa não precisa de instalação. A configuração da pasta de saída é mantida pelo Windows por meio de QSettings.
+
+## Compilar localmente
 
 ```powershell
 pip install -r requirements.txt
 pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard main.py
 ```
 
-A primeira versão ainda requer validação prática no Windows com diferentes drivers.
+**Observações:** o loopback grava a mistura de áudio do dispositivo de saída selecionado, não o áudio isolado de um aplicativo. A captura pode ser afetada por drivers e conteúdo protegido. A compilação automatizada não substitui os testes reais de dispositivos em Windows.
