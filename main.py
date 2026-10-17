@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
 RATE = 48000
 BLOCK = 2048
 
-def worker_main(device_id, loopback, output_path, status_path):
+def worker_main(device_id, loopback, output_path, status_path, sample_rate, bits, gain):
     def report(message):
         with open(status_path, "a", encoding="utf-8") as stream:
             stream.write(message + "\n")
@@ -51,16 +51,22 @@ def worker_main(device_id, loopback, output_path, status_path):
             raise RuntimeError("Dispositivo desconectado ou não encontrado. Atualize a lista de fontes.")
         with wave.open(output_path, "wb") as wav:
             wav.setnchannels(2)
-            wav.setsampwidth(2)
-            wav.setframerate(RATE)
-            with device.recorder(samplerate=RATE, channels=2, blocksize=BLOCK) as recorder:
+            wav.setsampwidth(bits // 8)
+            wav.setframerate(sample_rate)
+            with device.recorder(samplerate=sample_rate, channels=2, blocksize=BLOCK) as recorder:
                 report("READY")
                 while not stop.is_set():
                     samples = recorder.record(numframes=BLOCK)
                     if pause.is_set():
                         continue
-                    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
-                    wav.writeframes(pcm.tobytes())
+                    amplified = np.clip(samples * gain, -0.999999, 0.999999)
+                    if bits == 16:
+                        pcm = (amplified * 32767).astype("<i2")
+                        wav.writeframes(pcm.tobytes())
+                    else:
+                        pcm = (amplified * 8388607).astype("<i4")
+                        packed = pcm.view(np.uint8).reshape(-1, 4)[:, :3].copy()
+                        wav.writeframes(packed.tobytes())
         report("DONE")
     except Exception as exc:
         report("ERROR:" + str(exc).replace("\n", " "))
@@ -82,8 +88,8 @@ class Window(QWidget):
         super().__init__()
         self.setObjectName("window")
         self.setWindowTitle("SimpleRecorder")
-        self.setMinimumSize(680, 620)
-        self.resize(790, 660)
+        self.setMinimumSize(760, 790)
+        self.resize(850, 830)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
         self.devices = []
         self.process = None
@@ -106,7 +112,7 @@ class Window(QWidget):
 
     def build(self):
         self.setStyleSheet("""
-        QWidget#window { background-color:#0d111a; color:#e9eef9; font:13px 'Segoe UI'; }
+        QWidget#window { background-color:#0d111a; color:#e9eef9; font-family:'Segoe UI'; font-size:13px; }
         QFrame#card { background-color:#192233; border:1px solid #2c3950; border-radius:16px; }
         QLabel { color:#e9eef9; background:transparent; border:none; }
         QLabel#brand { font-size:27px; font-weight:700; }
@@ -171,9 +177,31 @@ class Window(QWidget):
         content2.addWidget(self.filename)
         content2.addWidget(self.label("Data e horário serão acrescentados automaticamente ao nome.", "muted"))
         root.addWidget(card2)
+        card_quality, quality = self.card()
+        quality.addWidget(self.label("03  /  QUALIDADE E VOLUME", "heading"))
+        quality_row = QHBoxLayout()
+        for title, attr, choices, default in (
+            ("FREQUÊNCIA", "rate_combo", [("44,1 kHz",44100),("48 kHz",48000),("96 kHz",96000)], 1),
+            ("PROFUNDIDADE", "bits_combo", [("16-bit",16),("24-bit",24)], 1),
+            ("GANHO DIGITAL", "gain_combo", [("Original",1.0),("+6 dB",2.0),("+12 dB",4.0),("+18 dB",8.0)], 1)
+        ):
+            column = QVBoxLayout()
+            column.addWidget(self.label(title, "heading"))
+            combo = QComboBox()
+            for label, value in choices:
+                combo.addItem(label, value)
+            combo.setCurrentIndex(default)
+            setattr(self, attr, combo)
+            column.addWidget(combo)
+            quality_row.addLayout(column, 1)
+        quality.addLayout(quality_row)
+        hint = self.label("Ganho elevado pode distorcer o som. 24-bit preserva precisão, mas não recupera uma fonte de baixa qualidade.", "muted")
+        hint.setWordWrap(True)
+        quality.addWidget(hint)
+        root.addWidget(card_quality)
 
         card3, content3 = self.card()
-        content3.addWidget(self.label("03  /  CONTROLE DA GRAVAÇÃO", "heading"))
+        content3.addWidget(self.label("04  /  CONTROLE DA GRAVAÇÃO", "heading"))
         state_row = QHBoxLayout()
         self.timer_label = self.label("00:00:00", "timer")
         state_row.addWidget(self.timer_label)
@@ -202,12 +230,16 @@ class Window(QWidget):
         card.setObjectName("card")
         layout = QVBoxLayout(card)
         layout.setContentsMargins(20, 19, 20, 19)
-        layout.setSpacing(13)
+        layout.setSpacing(19)
         return card, layout
 
     def label(self, text, name):
         widget = QLabel(text)
         widget.setObjectName(name)
+        if name == "heading":
+            widget.setMinimumHeight(24)
+        elif name == "muted":
+            widget.setMinimumHeight(22)
         return widget
 
     def persist_folder(self):
@@ -258,6 +290,8 @@ class Window(QWidget):
         self.refresh_button.setEnabled(True)
         self.folder.setEnabled(True)
         self.filename.setEnabled(True)
+        for combo in (self.rate_combo, self.bits_combo, self.gain_combo):
+            combo.setEnabled(True)
 
     def record(self):
         index = self.source.currentIndex()
@@ -292,6 +326,8 @@ class Window(QWidget):
         self.refresh_button.setEnabled(False)
         self.folder.setEnabled(False)
         self.filename.setEnabled(False)
+        for combo in (self.rate_combo, self.bits_combo, self.gain_combo):
+            combo.setEnabled(False)
         self.status.setText("Conectando ao dispositivo...")
         device_id, loopback, _ = self.devices[index]
         self.process = QProcess(self)
@@ -303,7 +339,7 @@ class Window(QWidget):
         self.process.finished.connect(self.process_finished)
         if getattr(sys, "frozen", False):
             executable = sys.executable
-            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path]
+            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path, str(self.rate_combo.currentData()), str(self.bits_combo.currentData()), str(self.gain_combo.currentData())]
         else:
             executable = sys.executable
             arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path]
@@ -408,8 +444,8 @@ class Window(QWidget):
         event.accept()
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 6 and sys.argv[1] == "--capture":
-        worker_main(sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5])
+    if len(sys.argv) >= 9 and sys.argv[1] == "--capture":
+        worker_main(sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5], int(sys.argv[6]), int(sys.argv[7]), float(sys.argv[8]))
     else:
         app = QApplication(sys.argv)
         app.setApplicationName("SimpleRecorder")
