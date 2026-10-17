@@ -21,7 +21,7 @@ jobs:
           pip install Pillow
           python scripts/make_icon.py
       - name: Build portable executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard --collect-all soundfile --icon assets/SimpleRecorder.ico main.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard --collect-all soundfile --icon assets/SimpleRecorder.ico --add-data "assets/SimpleRecorder.png;assets" main.py
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleRecorder-Windows-x64
