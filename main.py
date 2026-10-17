@@ -3,6 +3,7 @@ import os
 import re
 import wave
 import threading
+import time
 from pathlib import Path
 from datetime import datetime
 import numpy as np
@@ -21,17 +22,27 @@ def worker_main(device_id, loopback, output_path, status_path):
             stream.flush()
     stop = threading.Event()
     pause = threading.Event()
+    command_path = output_path + ".cmd.tmp"
     def commands():
-        for line in sys.stdin:
-            command = line.strip()
-            if command == "STOP":
-                stop.set()
-                break
-            if command == "PAUSE":
-                pause.set()
-            if command == "RESUME":
-                pause.clear()
-        stop.set()
+        offset = 0
+        while not stop.is_set():
+            try:
+                with open(command_path, "r", encoding="utf-8") as stream:
+                    stream.seek(offset)
+                    lines = stream.readlines()
+                    offset = stream.tell()
+                for line in lines:
+                    command = line.strip()
+                    if command == "STOP":
+                        stop.set()
+                        return
+                    if command == "PAUSE":
+                        pause.set()
+                    if command == "RESUME":
+                        pause.clear()
+            except OSError:
+                pass
+            time.sleep(0.1)
     threading.Thread(target=commands, daemon=True).start()
     try:
         sources = sc.all_microphones(include_loopback=True)
@@ -83,6 +94,7 @@ class Window(QWidget):
         self.last_error = None
         self.stopping = False
         self.status_path = None
+        self.command_path = None
         self.status_offset = 0
         self.loader = DeviceLoader()
         self.loader.loaded.connect(self.on_devices)
@@ -263,6 +275,8 @@ class Window(QWidget):
         self.persist_folder()
         self.output_path = str(path)
         self.status_path = str(path) + ".status.tmp"
+        self.command_path = str(path) + ".cmd.tmp"
+        Path(self.command_path).write_text("", encoding="utf-8")
         self.status_offset = 0
         Path(self.status_path).write_text("", encoding="utf-8")
         self.last_error = None
@@ -331,18 +345,22 @@ class Window(QWidget):
         seconds = max(0, int((now - self.started_at).total_seconds() - self.pause_total))
         self.timer_label.setText(f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}")
 
+    def send_command(self, command):
+        with open(self.command_path, "a", encoding="utf-8") as stream:
+            stream.write(command + "\n")
+
     def toggle_pause(self):
         if not self.process or self.process.state() == QProcess.NotRunning:
             return
         if self.pause_at:
             self.pause_total += (datetime.now() - self.pause_at).total_seconds()
             self.pause_at = None
-            self.process.write(b"RESUME\n")
+            self.send_command("RESUME")
             self.pause_button.setText("Pausar")
             self.status.setText("●  Gravando")
         else:
             self.pause_at = datetime.now()
-            self.process.write(b"PAUSE\n")
+            self.send_command("PAUSE")
             self.pause_button.setText("Continuar")
             self.status.setText("Pausado")
         self.tick()
@@ -354,7 +372,7 @@ class Window(QWidget):
         self.stop_button.setEnabled(False)
         self.pause_button.setEnabled(False)
         self.status.setText("Finalizando arquivo...")
-        self.process.write(b"STOP\n")
+        self.send_command("STOP")
         QTimer.singleShot(5000, self.force_stop_if_needed)
 
     def force_stop_if_needed(self):
@@ -367,6 +385,7 @@ class Window(QWidget):
         self.poller.stop()
         try:
             Path(self.status_path).unlink(missing_ok=True)
+            Path(self.command_path).unlink(missing_ok=True)
         except OSError:
             pass
         self.clock.stop()
