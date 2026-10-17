@@ -16,8 +16,12 @@ jobs:
           architecture: x64
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Generate application icon
+        run: |
+          pip install Pillow
+          python scripts/make_icon.py
       - name: Build portable executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard --collect-all soundfile main.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard --collect-all soundfile --icon assets/SimpleRecorder.ico main.py
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleRecorder-Windows-x64
