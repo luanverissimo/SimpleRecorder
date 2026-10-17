@@ -1,7 +1,7 @@
 import sys
 import os
 import re
-import wave
+import soundfile as sf
 import threading
 import time
 from pathlib import Path
@@ -49,24 +49,18 @@ def worker_main(device_id, loopback, output_path, status_path, sample_rate, bits
         device = next((s for s in sources if str(s.id) == device_id and bool(s.isloopback) == loopback), None)
         if device is None:
             raise RuntimeError("Dispositivo desconectado ou não encontrado. Atualize a lista de fontes.")
-        with wave.open(output_path, "wb") as wav:
-            wav.setnchannels(2)
-            wav.setsampwidth(bits // 8)
-            wav.setframerate(sample_rate)
+        subtype = "FLOAT" if bits == 32 else ("PCM_24" if bits == 24 else "PCM_16")
+        with sf.SoundFile(output_path, mode="w", samplerate=sample_rate, channels=2, format="WAV", subtype=subtype) as wav:
             with device.recorder(samplerate=sample_rate, channels=2, blocksize=BLOCK) as recorder:
                 report("READY")
                 while not stop.is_set():
                     samples = recorder.record(numframes=BLOCK)
                     if pause.is_set():
                         continue
-                    amplified = np.clip(samples * gain, -0.999999, 0.999999)
-                    if bits == 16:
-                        pcm = (amplified * 32767).astype("<i2")
-                        wav.writeframes(pcm.tobytes())
-                    else:
-                        pcm = (amplified * 8388607).astype("<i4")
-                        packed = pcm.view(np.uint8).reshape(-1, 4)[:, :3].copy()
-                        wav.writeframes(packed.tobytes())
+                    amplified = np.asarray(samples, dtype=np.float32) * gain
+                    if bits != 32:
+                        amplified = np.clip(amplified, -1.0, 1.0)
+                    wav.write(amplified)
         report("DONE")
     except Exception as exc:
         report("ERROR:" + str(exc).replace("\n", " "))
@@ -89,7 +83,7 @@ class Window(QWidget):
         self.setObjectName("window")
         self.setWindowTitle("SimpleRecorder")
         self.setMinimumSize(760, 790)
-        self.resize(850, 830)
+        self.resize(850, 860)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
         self.devices = []
         self.process = None
@@ -181,8 +175,8 @@ class Window(QWidget):
         quality.addWidget(self.label("03  /  QUALIDADE E VOLUME", "heading"))
         quality_row = QHBoxLayout()
         for title, attr, choices, default in (
-            ("FREQUÊNCIA", "rate_combo", [("44,1 kHz",44100),("48 kHz",48000),("96 kHz",96000)], 1),
-            ("PROFUNDIDADE", "bits_combo", [("16-bit",16),("24-bit",24)], 1),
+            ("FREQUÊNCIA", "rate_combo", [("44,1 kHz",44100),("48 kHz",48000),("96 kHz",96000),("192 kHz",192000),("384 kHz",384000)], 1),
+            ("PROFUNDIDADE", "bits_combo", [("16-bit PCM",16),("24-bit PCM",24),("32-bit float",32)], 1),
             ("GANHO DIGITAL", "gain_combo", [("Original",1.0),("+6 dB",2.0),("+12 dB",4.0),("+18 dB",8.0)], 1)
         ):
             column = QVBoxLayout()
@@ -195,7 +189,7 @@ class Window(QWidget):
             column.addWidget(combo)
             quality_row.addLayout(column, 1)
         quality.addLayout(quality_row)
-        hint = self.label("Ganho elevado pode distorcer o som. 24-bit preserva precisão, mas não recupera uma fonte de baixa qualidade.", "muted")
+        hint = self.label("32-bit float preserva margem de processamento. Frequências acima das suportadas pelo dispositivo podem falhar ou ser reamostradas.", "muted")
         hint.setWordWrap(True)
         quality.addWidget(hint)
         root.addWidget(card_quality)
