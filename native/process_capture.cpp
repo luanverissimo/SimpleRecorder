@@ -16,11 +16,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 using Microsoft::WRL::ComPtr;
 static void log(const std::wstring& path, const std::string& line){std::ofstream f(path,std::ios::app);f<<line<<"\n";}
 static std::string err(HRESULT h){char b[32];sprintf_s(b,"0x%08X",(unsigned)h);return b;}
-class Handler final:public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,IActivateAudioInterfaceCompletionHandler>{
+class Handler final:public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,IActivateAudioInterfaceCompletionHandler,Microsoft::WRL::FtmBase>{
 public:
  std::mutex m;std::condition_variable cv;bool done=false;HRESULT hr=E_FAIL;ComPtr<IAudioClient> client;
  STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation* op) override{
