@@ -82,8 +82,8 @@ class Window(QWidget):
         super().__init__()
         self.setObjectName("window")
         self.setWindowTitle("SimpleRecorder")
-        self.setMinimumSize(760, 790)
-        self.resize(850, 860)
+        self.setMinimumSize(800, 930)
+        self.resize(900, 990)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
         self.devices = []
         self.process = None
@@ -126,7 +126,7 @@ class Window(QWidget):
         """)
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 26, 28, 26)
-        root.setSpacing(17)
+        root.setSpacing(26)
         title = QHBoxLayout()
         brand = QVBoxLayout()
         brand.setSpacing(5)
@@ -166,6 +166,7 @@ class Window(QWidget):
         browse.clicked.connect(self.choose_folder)
         pathrow.addWidget(browse)
         content2.addLayout(pathrow)
+        content2.addSpacing(16)
         content2.addWidget(self.label("NOME BASE DO ARQUIVO", "heading"))
         self.filename = QLineEdit("Gravacao")
         content2.addWidget(self.filename)
@@ -189,6 +190,7 @@ class Window(QWidget):
             column.addWidget(combo)
             quality_row.addLayout(column, 1)
         quality.addLayout(quality_row)
+        quality.addSpacing(16)
         hint = self.label("32-bit float preserva margem de processamento. Frequências acima das suportadas pelo dispositivo podem falhar ou ser reamostradas.", "muted")
         hint.setWordWrap(True)
         quality.addWidget(hint)
@@ -196,6 +198,10 @@ class Window(QWidget):
 
         card3, content3 = self.card()
         content3.addWidget(self.label("04  /  CONTROLE DA GRAVAÇÃO", "heading"))
+        self.audio_level = QLabel("Sem sinal de áudio")
+        self.audio_level.setObjectName("muted")
+        self.audio_level.setMinimumHeight(36)
+        content3.addWidget(self.audio_level)
         state_row = QHBoxLayout()
         self.timer_label = self.label("00:00:00", "timer")
         state_row.addWidget(self.timer_label)
@@ -224,16 +230,17 @@ class Window(QWidget):
         card.setObjectName("card")
         layout = QVBoxLayout(card)
         layout.setContentsMargins(20, 19, 20, 19)
-        layout.setSpacing(19)
+        layout.setSpacing(22)
         return card, layout
 
     def label(self, text, name):
         widget = QLabel(text)
         widget.setObjectName(name)
         if name == "heading":
-            widget.setMinimumHeight(24)
+            widget.setMinimumHeight(30)
+            widget.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         elif name == "muted":
-            widget.setMinimumHeight(22)
+            widget.setMinimumHeight(26)
         return widget
 
     def persist_folder(self):
