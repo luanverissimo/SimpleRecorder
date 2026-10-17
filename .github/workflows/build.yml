@@ -31,7 +31,7 @@ jobs:
           New-Item -ItemType Directory -Force native | Out-Null
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-          cmd /c "`"$vcvars`" && cl /nologo /std:c++17 /EHsc /O2 /DUNICODE /D_UNICODE native\process_capture.cpp /Fe:native\ProcessCapture.exe /link ole32.lib uuid.lib"
+          cmd /c "`"$vcvars`" && cl /nologo /std:c++17 /EHsc /O2 /DUNICODE /D_UNICODE native\process_capture.cpp /Fe:native\ProcessCapture.exe /link ole32.lib uuid.lib mmdevapi.lib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build portable executable
         run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard --collect-all soundfile --icon assets/SimpleRecorder.ico --add-data "assets/SimpleRecorder.png;assets" --add-binary "native/ProcessCapture.exe;native" main.py
