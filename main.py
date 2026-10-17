@@ -9,7 +9,7 @@ from datetime import datetime
 import numpy as np
 import soundcard as sc
 from PySide6.QtCore import Qt, QProcess, QSettings, QTimer, QObject, Signal
-from PySide6.QtGui import QPainter, QColor
+from PySide6.QtGui import QPainter, QColor, QIcon
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QComboBox, QLabel, QFileDialog, QMessageBox, QLineEdit, QFrame, QSizePolicy)
 
@@ -112,6 +112,9 @@ class Window(QWidget):
         super().__init__()
         self.setObjectName("window")
         self.setWindowTitle("SimpleRecorder")
+        icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "SimpleRecorder.png"
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.setMinimumSize(1120, 760)
         self.resize(1440, 900)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
