@@ -112,8 +112,8 @@ class Window(QWidget):
         super().__init__()
         self.setObjectName("window")
         self.setWindowTitle("SimpleRecorder")
-        self.setMinimumSize(800, 930)
-        self.resize(900, 990)
+        self.setMinimumSize(1120, 760)
+        self.resize(1440, 900)
         self.settings = QSettings("SimpleRecorder", "SimpleRecorder")
         self.devices = []
         self.process = None
@@ -136,133 +136,190 @@ class Window(QWidget):
 
     def build(self):
         self.setStyleSheet("""
-        QWidget#window { background-color:#0d111a; color:#e9eef9; font-family:'Segoe UI'; font-size:13px; }
-        QFrame#card { background-color:#192233; border:1px solid #2c3950; border-radius:16px; }
-        QLabel { color:#e9eef9; background:transparent; border:none; }
-        QLabel#brand { font-size:27px; font-weight:700; }
-        QLabel#muted { color:#9baac4; font-size:12px; }
-        QLabel#heading { color:#9aadd0; font-size:11px; font-weight:700; }
-        QLabel#timer { font-size:44px; font-weight:700; }
-        QLineEdit, QComboBox { background-color:#0f1726; color:#f1f5ff;
-            border:1px solid #3b4b67; border-radius:8px; padding:9px 12px; min-height:26px; }
-        QComboBox::drop-down { border:none; width:26px; }
-        QComboBox QAbstractItemView { background:#192233; color:white; selection-background-color:#40577a; }
-        QPushButton { background-color:#29374d; color:#f0f4fc; border:1px solid #3b4d68;
-            border-radius:9px; padding:11px 15px; font-weight:600; min-height:23px; }
-        QPushButton:hover { background-color:#394e6c; }
-        QPushButton:disabled { background-color:#1d2838; color:#71809a; border-color:#2b3547; }
-        QPushButton#record { background-color:#e84868; border-color:#e84868; color:white; }
-        QPushButton#record:hover { background-color:#fa5c7b; }
+        QWidget#window { background:#0b1422; color:#edf3ff; font-family:'Segoe UI'; font-size:13px; }
+        QFrame#card { background:#101e31; border:1px solid #2b415c; border-radius:14px; }
+        QLabel { color:#eaf1ff; background:transparent; border:none; }
+        QLabel#brand { font-size:30px; font-weight:800; }
+        QLabel#muted { color:#a5b9d6; font-size:12px; }
+        QLabel#heading { font-size:17px; font-weight:700; color:#f1f5ff; }
+        QLabel#field { color:#c5d5ee; font-size:12px; }
+        QLabel#timer { font-size:48px; font-weight:800; }
+        QLineEdit, QComboBox { background:#0b1728; color:#f5f8ff; border:1px solid #45617f;
+          border-radius:9px; padding:7px 12px; min-height:31px; }
+        QComboBox::drop-down { border:0; width:26px; }
+        QComboBox QAbstractItemView { background:#17273b; color:#fff; selection-background-color:#365b89; }
+        QPushButton { background:#1b2c44; color:#f3f7ff; border:1px solid #38506e;
+          border-radius:10px; padding:10px 14px; min-height:29px; font-weight:600; }
+        QPushButton:hover { background:#2c4667; }
+        QPushButton:disabled { background:#142236; color:#687d99; border-color:#243951; }
+        QPushButton#record { background:#f12d5b; border:1px solid #f12d5b; color:#fff; font-size:15px; }
+        QPushButton#record:hover { background:#ff4670; }
+        QCheckBox { color:#bed0e9; spacing:9px; }
+        QCheckBox::indicator { width:18px; height:18px; }
         """)
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 26, 28, 26)
-        root.setSpacing(26)
-        title = QHBoxLayout()
+        root.setContentsMargins(24, 22, 24, 20)
+        root.setSpacing(12)
+
+        header = QHBoxLayout()
+        header.setSpacing(16)
+        logo = QLabel("◉")
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setFixedSize(65, 65)
+        logo.setStyleSheet("background:#18273c;color:#ff527e;font-size:38px;border:1px solid #3b5474;border-radius:15px;")
+        header.addWidget(logo)
         brand = QVBoxLayout()
-        brand.setSpacing(5)
-        brand.addWidget(self.label("●  SimpleRecorder", "brand"))
-        brand.addWidget(self.label("GRAVADOR DE ÁUDIO PARA WINDOWS", "muted"))
-        title.addLayout(brand)
-        title.addStretch()
-        title.addWidget(self.label("WAV  ·  48 kHz  ·  16-bit", "muted"))
-        root.addLayout(title)
+        brand.setSpacing(2)
+        brand.addWidget(self.label("SimpleRecorder", "brand"))
+        brand.addWidget(self.label("Gravador de áudio para Windows", "muted"))
+        header.addLayout(brand)
+        header.addStretch()
+        self.settings_button = QPushButton("⚙  Configurações")
+        self.settings_button.clicked.connect(self.show_settings)
+        header.addWidget(self.settings_button)
+        root.addLayout(header)
 
-        card1, content1 = self.card()
-        content1.addWidget(self.label("01  /  FONTE DE ÁUDIO", "heading"))
-        source_row = QHBoxLayout()
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        source_card, source_layout = self.card()
+        source_layout.addWidget(self.label("1. Fonte de áudio", "heading"))
+        source_layout.addWidget(self.label("Escolha o que deseja gravar.", "muted"))
         self.source = QComboBox()
-        self.source.setMinimumWidth(320)
-        source_row.addWidget(self.source, 1)
-        self.refresh_button = QPushButton("Atualizar")
+        source_layout.addWidget(self.source)
+        self.refresh_button = QPushButton("↻  Atualizar fontes")
         self.refresh_button.clicked.connect(self.refresh)
-        source_row.addWidget(self.refresh_button)
-        content1.addLayout(source_row)
-        info = self.label("Sistema: áudio reproduzido na saída selecionada. Entrada: microfone ou interface.", "muted")
-        info.setWordWrap(True)
-        content1.addWidget(info)
-        root.addWidget(card1)
+        source_layout.addWidget(self.refresh_button)
+        top.addWidget(source_card, 1)
 
-        card2, content2 = self.card()
-        content2.addWidget(self.label("02  /  DESTINO DAS GRAVAÇÕES", "heading"))
-        pathrow = QHBoxLayout()
+        filter_card, filter_layout = self.card()
+        filter_layout.addWidget(self.label("2. Filtro de janela (opcional)", "heading"))
+        filter_layout.addWidget(self.label("Captura por aplicativo exige o motor WASAPI por processo.", "muted"))
+        self.filter_checkbox = QCheckBox("Ativar filtro de janela")
+        self.filter_checkbox.setEnabled(False)
+        self.filter_checkbox.setToolTip("Em desenvolvimento: a versão atual grava o dispositivo inteiro.")
+        filter_layout.addWidget(self.filter_checkbox)
+        self.window_combo = QComboBox()
+        self.window_combo.addItem("Em desenvolvimento — não disponível nesta versão")
+        self.window_combo.setEnabled(False)
+        filter_layout.addWidget(self.window_combo)
+        top.addWidget(filter_card, 1)
+        root.addLayout(top)
+
+        destinations = QHBoxLayout()
+        destinations.setSpacing(12)
+        folder_card, folder_layout = self.card()
+        folder_layout.addWidget(self.label("3. Destino das gravações", "heading"))
+        folder_layout.addWidget(self.label("Escolha onde os arquivos serão salvos.", "muted"))
+        folder_row = QHBoxLayout()
         initial = str(Path.home() / "Music")
         if not Path(initial).is_dir():
             initial = str(Path.home())
         self.folder = QLineEdit(str(self.settings.value("folder", initial)))
-        self.folder.setMinimumWidth(260)
         self.folder.editingFinished.connect(self.persist_folder)
-        pathrow.addWidget(self.folder, 1)
+        folder_row.addWidget(self.folder, 1)
         browse = QPushButton("Escolher pasta")
         browse.clicked.connect(self.choose_folder)
-        pathrow.addWidget(browse)
-        content2.addLayout(pathrow)
-        content2.addSpacing(16)
-        content2.addWidget(self.label("NOME BASE DO ARQUIVO", "heading"))
+        folder_row.addWidget(browse)
+        folder_layout.addLayout(folder_row)
+        destinations.addWidget(folder_card, 3)
+
+        filename_card, filename_layout = self.card()
+        filename_layout.addWidget(self.label("Nome do arquivo", "heading"))
+        filename_layout.addWidget(self.label("Data e hora serão adicionadas automaticamente.", "muted"))
         self.filename = QLineEdit("Gravacao")
-        content2.addWidget(self.filename)
-        content2.addWidget(self.label("Data e horário serão acrescentados automaticamente ao nome.", "muted"))
-        root.addWidget(card2)
-        card_quality, quality = self.card()
-        quality.addWidget(self.label("03  /  QUALIDADE E VOLUME", "heading"))
+        filename_layout.addWidget(self.filename)
+        destinations.addWidget(filename_card, 2)
+        root.addLayout(destinations)
+
+        quality_card, quality = self.card()
+        quality.addWidget(self.label("4. Qualidade e formato", "heading"))
+        quality.addWidget(self.label("Defina a qualidade da gravação.", "muted"))
         quality_row = QHBoxLayout()
-        for title, attr, choices, default in (
-            ("FREQUÊNCIA", "rate_combo", [("44,1 kHz",44100),("48 kHz",48000),("96 kHz",96000),("192 kHz",192000),("384 kHz",384000)], 1),
-            ("PROFUNDIDADE", "bits_combo", [("16-bit PCM",16),("24-bit PCM",24),("32-bit float",32)], 1),
-            ("GANHO DIGITAL", "gain_combo", [("Original",1.0),("+6 dB",2.0),("+12 dB",4.0),("+18 dB",8.0)], 1)
-        ):
+        quality_row.setSpacing(12)
+        self.format_combo = QComboBox()
+        self.format_combo.addItem("WAV (sem compressão)", "WAV")
+        options = (
+            ("Formato", "format_combo", None, 0),
+            ("Frequência (Sample Rate)", "rate_combo",
+                [("44,1 kHz",44100),("48 kHz",48000),("96 kHz",96000),("192 kHz",192000),("384 kHz",384000)], 1),
+            ("Profundidade (Bit Depth)", "bits_combo",
+                [("16-bit PCM",16),("24-bit PCM",24),("32-bit Float",32)], 2),
+            ("Canais", "channels_combo", [("Estéreo",2)], 0),
+            ("Ganho de entrada", "gain_combo",
+                [("0 dB (Original)",1.0),("+6 dB",2.0),("+12 dB",4.0),("+18 dB",8.0)], 0),
+        )
+        for title, attr, choices, default in options:
             column = QVBoxLayout()
-            column.addWidget(self.label(title, "heading"))
-            combo = QComboBox()
-            for label, value in choices:
-                combo.addItem(label, value)
-            combo.setCurrentIndex(default)
-            setattr(self, attr, combo)
+            column.setSpacing(8)
+            column.addWidget(self.label(title, "field"))
+            if attr == "format_combo":
+                combo = self.format_combo
+            else:
+                combo = QComboBox()
+                for item, value in choices:
+                    combo.addItem(item, value)
+                combo.setCurrentIndex(default)
+                setattr(self, attr, combo)
             column.addWidget(combo)
             quality_row.addLayout(column, 1)
         quality.addLayout(quality_row)
-        quality.addSpacing(16)
-        hint = self.label("32-bit float preserva margem de processamento. Frequências acima das suportadas pelo dispositivo podem falhar ou ser reamostradas.", "muted")
-        hint.setWordWrap(True)
-        quality.addWidget(hint)
-        root.addWidget(card_quality)
+        root.addWidget(quality_card)
 
-        card3, content3 = self.card()
-        content3.addWidget(self.label("04  /  CONTROLE DA GRAVAÇÃO", "heading"))
-        self.meter = LevelMeter()
-        content3.addWidget(self.meter)
-        self.audio_level = QLabel("Sem sinal de áudio")
-        self.audio_level.setObjectName("muted")
-        self.audio_level.setMinimumHeight(36)
-        content3.addWidget(self.audio_level)
-        state_row = QHBoxLayout()
+        meter_card, meter_layout = self.card()
+        meter_header = QHBoxLayout()
+        meter_title = QVBoxLayout()
+        meter_title.addWidget(self.label("Nível de áudio", "heading"))
+        meter_title.addWidget(self.label("Volume em tempo real da fonte selecionada.", "muted"))
+        meter_header.addLayout(meter_title)
+        meter_header.addStretch()
         self.timer_label = self.label("00:00:00", "timer")
-        state_row.addWidget(self.timer_label)
-        state_row.addStretch()
-        self.status = self.label("Pronto para gravar", "muted")
-        state_row.addWidget(self.status)
-        content3.addLayout(state_row)
-        actions = QHBoxLayout()
-        self.record_button = QPushButton("●  Gravar")
+        meter_header.addWidget(self.timer_label)
+        meter_layout.addLayout(meter_header)
+        self.meter = LevelMeter()
+        self.meter.setMinimumHeight(105)
+        meter_layout.addWidget(self.meter)
+        self.audio_level = self.label("Sem sinal de áudio", "muted")
+        meter_layout.addWidget(self.audio_level)
+        root.addWidget(meter_card)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(12)
+        self.record_button = QPushButton("●  Iniciar gravação")
         self.record_button.setObjectName("record")
         self.record_button.clicked.connect(self.record)
-        actions.addWidget(self.record_button, 2)
-        self.pause_button = QPushButton("Pausar")
+        controls.addWidget(self.record_button, 3)
+        self.pause_button = QPushButton("Ⅱ  Pausar")
         self.pause_button.clicked.connect(self.toggle_pause)
-        actions.addWidget(self.pause_button, 1)
-        self.stop_button = QPushButton("Finalizar")
+        controls.addWidget(self.pause_button, 2)
+        self.stop_button = QPushButton("■  Finalizar")
         self.stop_button.clicked.connect(self.stop)
-        actions.addWidget(self.stop_button, 1)
-        content3.addLayout(actions)
-        root.addWidget(card3)
+        controls.addWidget(self.stop_button, 2)
+        self.open_folder_button = QPushButton("Abrir pasta")
+        self.open_folder_button.clicked.connect(self.open_folder)
+        controls.addWidget(self.open_folder_button, 2)
+        root.addLayout(controls)
+        self.status = self.label("●  Pronto para gravar", "muted")
+        root.addWidget(self.status)
         root.addStretch()
         self.set_idle()
+
+    def show_settings(self):
+        QMessageBox.information(self, "Configurações", "Ajuste formato, frequência, profundidade e ganho na seção Qualidade e formato.")
+
+    def open_folder(self):
+        import subprocess
+        directory = Path(self.folder.text().strip()).expanduser()
+        if directory.is_dir():
+            subprocess.Popen(["explorer.exe", str(directory)])
+        else:
+            QMessageBox.warning(self, "Pasta", "A pasta selecionada não existe.")
 
     def card(self):
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 19, 20, 19)
-        layout.setSpacing(22)
+        layout.setContentsMargins(18, 17, 18, 17)
+        layout.setSpacing(10)
         return card, layout
 
     def label(self, text, name):
@@ -323,7 +380,7 @@ class Window(QWidget):
         self.refresh_button.setEnabled(True)
         self.folder.setEnabled(True)
         self.filename.setEnabled(True)
-        for combo in (self.rate_combo, self.bits_combo, self.gain_combo):
+        for combo in (self.rate_combo, self.bits_combo, self.gain_combo, self.format_combo, self.channels_combo):
             combo.setEnabled(True)
 
     def record(self):
@@ -378,7 +435,7 @@ class Window(QWidget):
             arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path, str(self.rate_combo.currentData()), str(self.bits_combo.currentData()), str(self.gain_combo.currentData())]
         else:
             executable = sys.executable
-            arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path]
+            arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path, str(self.rate_combo.currentData()), str(self.bits_combo.currentData()), str(self.gain_combo.currentData())]
         self.process.start(executable, arguments)
         QTimer.singleShot(10000, self.check_start_timeout)
 
