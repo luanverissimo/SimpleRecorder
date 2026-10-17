@@ -14,7 +14,11 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
 RATE = 48000
 BLOCK = 2048
 
-def worker_main(device_id, loopback, output_path):
+def worker_main(device_id, loopback, output_path, status_path):
+    def report(message):
+        with open(status_path, "a", encoding="utf-8") as stream:
+            stream.write(message + "\n")
+            stream.flush()
     stop = threading.Event()
     pause = threading.Event()
     def commands():
@@ -39,16 +43,16 @@ def worker_main(device_id, loopback, output_path):
             wav.setsampwidth(2)
             wav.setframerate(RATE)
             with device.recorder(samplerate=RATE, channels=2, blocksize=BLOCK) as recorder:
-                print("READY", flush=True)
+                report("READY")
                 while not stop.is_set():
                     samples = recorder.record(numframes=BLOCK)
                     if pause.is_set():
                         continue
                     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
                     wav.writeframes(pcm.tobytes())
-        print("DONE", flush=True)
+        report("DONE")
     except Exception as exc:
-        print("ERROR:" + str(exc).replace("\n", " "), flush=True)
+        report("ERROR:" + str(exc).replace("\n", " "))
         sys.exit(1)
 
 class DeviceLoader(QObject):
@@ -78,6 +82,8 @@ class Window(QWidget):
         self.output_path = None
         self.last_error = None
         self.stopping = False
+        self.status_path = None
+        self.status_offset = 0
         self.loader = DeviceLoader()
         self.loader.loaded.connect(self.on_devices)
         self.loader.failed.connect(self.on_device_error)
@@ -256,6 +262,9 @@ class Window(QWidget):
             return
         self.persist_folder()
         self.output_path = str(path)
+        self.status_path = str(path) + ".status.tmp"
+        self.status_offset = 0
+        Path(self.status_path).write_text("", encoding="utf-8")
         self.last_error = None
         self.stopping = False
         self.timer_label.setText("00:00:00")
@@ -273,22 +282,28 @@ class Window(QWidget):
         device_id, loopback, _ = self.devices[index]
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.SeparateChannels)
-        self.process.readyReadStandardOutput.connect(self.read_output)
+        self.poller = QTimer(self)
+        self.poller.timeout.connect(self.poll_status)
+        self.poller.start(150)
         self.process.readyReadStandardError.connect(self.read_error)
         self.process.finished.connect(self.process_finished)
         if getattr(sys, "frozen", False):
             executable = sys.executable
-            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path]
+            arguments = ["--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path]
         else:
             executable = sys.executable
-            arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path]
+            arguments = [str(Path(__file__).resolve()), "--capture", device_id, "1" if loopback else "0", self.output_path, self.status_path]
         self.process.start(executable, arguments)
         QTimer.singleShot(10000, self.check_start_timeout)
 
-    def read_output(self):
-        if not self.process:
+    def poll_status(self):
+        try:
+            with open(self.status_path, "r", encoding="utf-8") as stream:
+                stream.seek(self.status_offset)
+                data = stream.read()
+                self.status_offset = stream.tell()
+        except OSError:
             return
-        data = bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")
         for line in data.splitlines():
             if line == "READY":
                 self.started_at = datetime.now()
@@ -348,6 +363,12 @@ class Window(QWidget):
             self.process.kill()
 
     def process_finished(self, code, status):
+        self.poll_status()
+        self.poller.stop()
+        try:
+            Path(self.status_path).unlink(missing_ok=True)
+        except OSError:
+            pass
         self.clock.stop()
         self.set_idle()
         if self.last_error or code != 0:
@@ -368,8 +389,8 @@ class Window(QWidget):
         event.accept()
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 5 and sys.argv[1] == "--capture":
-        worker_main(sys.argv[2], sys.argv[3] == "1", sys.argv[4])
+    if len(sys.argv) >= 6 and sys.argv[1] == "--capture":
+        worker_main(sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5])
     else:
         app = QApplication(sys.argv)
         app.setApplicationName("SimpleRecorder")
