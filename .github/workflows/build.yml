@@ -17,7 +17,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Build portable executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard main.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name SimpleRecorder --collect-all soundcard --collect-all soundfile main.py
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleRecorder-Windows-x64
